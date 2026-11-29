@@ -318,3 +318,30 @@ def test_a_plane_read_from_json_is_checked_like_any_other():
         "SolidWorks boundary, so a round trip does not rewrite the file"
     )
     again.validate()
+
+
+@pytest.mark.parametrize("axis", ["x_mm", "y_mm", "z_mm"])
+def test_validate_rejects_a_placement_at_no_position(axis):
+    """A NaN coordinate made predict() answer "envelope nanx45.30x80.00 mm".
+
+    verify and assemble --dry-run both exited 0 for it, so the file looked
+    buildable until SolidWorks was asked to place a component at NaN.
+    """
+    spec = AssemblySpec(
+        name="bad",
+        parts={"120x80x6": _plate()},
+        placements=[Placement("i-1", "120x80x6", **{axis: float("nan")})],
+    )
+    with pytest.raises(ValueError, match=axis):
+        spec.validate()
+
+
+def test_validate_rejects_a_mate_at_an_infinite_distance():
+    spec = AssemblySpec(
+        name="bad",
+        parts={"120x80x6": _plate()},
+        placements=[Placement("i-1", "120x80x6"), Placement("i-2", "120x80x6")],
+        mates=[Mate("i-1", "i-2", distance_mm=float("inf"))],
+    )
+    with pytest.raises(ValueError, match="distance_mm"):
+        spec.validate()

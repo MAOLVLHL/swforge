@@ -4,12 +4,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from swforge import parts
 from swforge.generate import (
     BBOX_SLACK_MM,
     AssemblyResult,
     BuildResult,
     _bbox_errors,
     build_assembly,
+    generate,
 )
 from swforge.session import SwError
 from swforge.spec import PartSpec
@@ -1028,3 +1030,15 @@ def test_both_model_suffixes_are_accepted_in_any_case(tmp_path):
         model.write_bytes(b"")
 
         assert model_file(model) == model.resolve()
+
+
+def test_generate_refuses_a_nan_dimension_before_asking_for_a_document(tmp_path):
+    # parts.analytic runs before session.new_part, so the guard keeps a NaN
+    # length away from SolidWorks entirely.
+    class NoSession:
+        def new_part(self):
+            raise AssertionError("a NaN length must never reach SolidWorks")
+
+    spec = PartSpec("hex_bolt", "b", {"size": "M8", "length": float("nan")})
+    with pytest.raises(parts.ParamError):
+        generate(NoSession(), spec, tmp_path)

@@ -667,3 +667,126 @@ def test_a_solid_leg_does_not_need_a_hole_count():
     params = {"leg_a": 60, "leg_b": 40, "width": 40, "thickness": 5}
     solid = parts.analytic("l_bracket", dict(params, hole_d=0, holes_in_long_leg=0))
     assert solid.volume_mm3 == pytest.approx(19000.0)
+
+
+@pytest.mark.parametrize("kind", sorted(parts.KINDS))
+def test_every_kind_refuses_a_nan_dimension(kind):
+    """A NaN is false for every <= check, so it passes all of them.
+
+    hex_bolt with length=NaN answered Solid(volume_mm3=nan,
+    bbox_mm=(15.011, nan, 13)), and verify printed "V= nan mm3" and exited 0.
+    The document that followed would have extruded a NaN depth.
+    """
+    spec = next(s for s in showcase() if s.kind == kind)
+    params = dict(spec.params)
+    numbers = [
+        name
+        for name, value in params.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    ]
+    # hex_nut and washer take only a catalogue size, so a file can put its NaN
+    # nowhere else; every other kind has a free dimension to poison.
+    key = numbers[0] if numbers else "size"
+    params[key] = float("nan")
+    with pytest.raises(parts.ParamError) as excinfo:
+        parts.analytic(kind, params)
+    message = str(excinfo.value)
+    assert key in message, message
+    assert "nan" in message, message
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf")])
+def test_an_infinite_dimension_is_refused(value):
+    """Infinity is not a long bolt: the bbox answered inf and verify exited 0."""
+    with pytest.raises(parts.ParamError) as excinfo:
+        parts.analytic("hex_bolt", {"size": "M8", "length": value})
+    assert "length" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("written", ["NaN", "nan", "Infinity", "inf", "-Infinity"])
+def test_a_dimension_written_as_a_word_is_refused_too(written):
+    """float() reads those words, so the file never had to hold a bare NaN."""
+    with pytest.raises(parts.ParamError) as excinfo:
+        parts.analytic("hex_bolt", {"size": "M8", "length": written})
+    assert "length" in str(excinfo.value)
+
+
+def test_a_flag_is_not_a_dimension():
+    """float(True) is 1.0, so length: true built a one-millimetre shank."""
+    with pytest.raises(parts.ParamError) as excinfo:
+        parts.analytic("hex_bolt", {"size": "M8", "length": True})
+    message = str(excinfo.value)
+    assert "length" in message, message
+    assert "flag" in message, message
+
+
+@pytest.mark.parametrize(
+    "kind, params, count_key",
+    [
+        ("multi_hole_plate", {"length": 60, "width": 40, "thickness": 5, "hole_d": 6}, "rows"),
+        (
+            "l_bracket",
+            {"leg_a": 60, "leg_b": 40, "width": 40, "thickness": 5},
+            "holes_in_long_leg",
+        ),
+    ],
+)
+def test_an_infinite_count_is_refused_instead_of_crashing(kind, params, count_key):
+    """1e999 is valid JSON and loads as inf, and int(inf) raises OverflowError.
+
+    Nothing on the input path caught it, so verify died with a traceback and
+    exit 1 instead of naming the field.
+    """
+    with pytest.raises(parts.ParamError) as excinfo:
+        parts.analytic(kind, dict(params, **{count_key: 1e999}))
+    assert count_key in str(excinfo.value)
+
+
+def test_an_integer_too_large_for_a_float_is_refused():
+    """float(10 ** 400) raises OverflowError, which the builder would not catch."""
+    with pytest.raises(parts.ParamError) as excinfo:
+        parts.analytic("hex_bolt", {"size": "M8", "length": 10 ** 400})
+    assert "length" in str(excinfo.value)
+
+
+def test_a_length_written_as_a_numeric_string_is_still_accepted():
+    """The guard refuses values that cannot be a size, not values that are text."""
+    written = parts.analytic("hex_bolt", {"size": "M8", "length": "40"})
+    number = parts.analytic("hex_bolt", {"size": "M8", "length": 40})
+    assert written.volume_mm3 == pytest.approx(number.volume_mm3)
+
+
+def test_build_refuses_a_nan_dimension_before_touching_solidworks():
+    """analytic runs first in generate(), so refusing there protects the build."""
+
+    class NoModel:
+        def __getattr__(self, name):
+            raise AssertionError(f"the builder reached SolidWorks for {name!r}")
+
+    with pytest.raises(parts.ParamError):
+        parts.build(NoModel(), "hex_bolt", {"size": "M8", "length": float("nan")})
+
+
+def test_the_message_names_every_unusable_value():
+    """A file can hold two NaNs; the report has to name both, not the first."""
+    spec = next(s for s in showcase() if s.kind == "stepped_shaft")
+    params = dict(spec.params)
+    bad = [
+        name
+        for name, value in params.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    ][:2]
+    assert len(bad) == 2, params
+    for name in bad:
+        params[name] = float("nan")
+    with pytest.raises(parts.ParamError) as excinfo:
+        parts.analytic("stepped_shaft", params)
+    message = str(excinfo.value)
+    assert bad[0] in message and bad[1] in message, message
+
+
+def test_a_dimension_that_is_not_a_number_is_left_to_the_builder():
+    """None is not a number to judge, so the builder's own refusal stands."""
+    with pytest.raises(parts.ParamError) as excinfo:
+        parts.analytic("hex_bolt", {"size": "M8", "length": None})
+    assert "hex_bolt cannot use these parameters" in str(excinfo.value)

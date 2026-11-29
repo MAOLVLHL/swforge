@@ -28,6 +28,7 @@ from typing import Any, Iterator
 
 from . import parts
 from .geometry import Solid
+from .params import unusable_number
 from .session import PLANE_ALIASES, REFERENCE_PLANES
 from .spec import PartSpec, SpecError, read_json
 
@@ -158,6 +159,15 @@ class AssemblySpec:
                 raise ValueError(f"duplicate instance name {placement.instance!r}")
             seen.add(placement.instance)
             placed.add(placement.part)
+            for axis in ("x_mm", "y_mm", "z_mm"):
+                value = getattr(placement, axis)
+                reason = unusable_number(value)
+                if reason is not None:
+                    raise ValueError(
+                        f"placement {placement.instance!r} has {axis}={value!r} "
+                        f"({reason}); a position has to be a finite number, or "
+                        f"the predicted envelope is nan and verify exits 0"
+                    )
         for key in self.parts:
             if key not in placed:
                 # Nothing inserts it, so nothing measures it and build_assembly()
@@ -175,6 +185,13 @@ class AssemblySpec:
                     )
             if mate.first == mate.second:
                 raise ValueError(f"instance {mate.first!r} cannot mate to itself")
+            reason = unusable_number(mate.distance_mm)
+            if reason is not None:
+                raise ValueError(
+                    f"mate {mate.first!r} to {mate.second!r} has distance_mm="
+                    f"{mate.distance_mm!r} ({reason}); a distance has to be a "
+                    f"finite number"
+                )
             if mate.plane.strip().lower() not in PLANE_ALIASES:
                 known = ", ".join(REFERENCE_PLANES)
                 raise ValueError(

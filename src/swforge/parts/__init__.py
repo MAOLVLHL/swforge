@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 from ..geometry import Solid
 from ..kinds import KINDS, is_standard
+from ..params import unusable_number
 from . import (
     flange,
     hex_bolt,
@@ -134,9 +135,33 @@ def _reject_unknown(kind: str, params: dict[str, Any]) -> None:
     )
 
 
+def _reject_unusable(kind: str, params: dict[str, Any]) -> None:
+    """Raise ParamError naming every value no CAD kernel can take.
+
+    The builders hold their numbers against ranges with ``<=`` and ``>=``,
+    which is false for a NaN: a NaN length passed every guard, answered with a
+    NaN volume, and verify printed that answer as if it were a plan.  Infinity
+    is the same hole from the other side, except that a count reaches
+    ``int()`` and raises OverflowError instead.  Both are answered here, before
+    a builder can mistake "not a number" for "not out of range".
+    """
+    complaints = []
+    for name, value in params.items():
+        reason = unusable_number(value)
+        if reason is not None:
+            complaints.append(f"{name}={value!r} ({reason})")
+    if not complaints:
+        return
+    raise ParamError(
+        f"{kind} cannot use {', '.join(complaints)}: a dimension has to be a "
+        "finite number, not a NaN or an infinity"
+    )
+
+
 def analytic(kind: str, params: dict[str, Any]) -> Solid:
     check_kind(kind)
     _reject_unknown(kind, params)
+    _reject_unusable(kind, params)
     filler, _ = PARTS[kind]
     try:
         return filler(params)
@@ -152,6 +177,7 @@ def analytic(kind: str, params: dict[str, Any]) -> Solid:
 def build(model: Any, kind: str, params: dict[str, Any]) -> None:
     check_kind(kind)
     _reject_unknown(kind, params)
+    _reject_unusable(kind, params)
     _, builder = PARTS[kind]
     try:
         builder(model, params)
