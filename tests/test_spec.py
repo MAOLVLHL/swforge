@@ -142,3 +142,82 @@ def test_load_specs_rejects_a_tolerance_that_is_not_a_number(tmp_path):
     with pytest.raises(SpecError) as caught:
         load_specs(path)
     assert str(caught.value).startswith(f"{path}: entry 0 is invalid: ")
+
+
+# A tolerance is a ratio the volume comparison divides by; the two values below
+# are the ones float() reads happily and that comparison cannot use.
+
+def test_load_specs_rejects_a_tolerance_of_nan(tmp_path):
+    # json.loads turns a bare NaN literal into a float, and "error > nan" is
+    # False for every error, so this file would accept any build at all.
+    path = tmp_path / "nan.json"
+    path.write_text(
+        '{"kind": "washer", "name": "M8", "tolerance": NaN}', encoding="utf-8"
+    )
+    with pytest.raises(SpecError) as caught:
+        load_specs(path)
+    assert str(caught.value) == (
+        f"{path}: entry 0 is invalid: tolerance must be finite, got nan"
+    )
+
+
+def test_load_specs_rejects_an_infinite_tolerance(tmp_path):
+    path = tmp_path / "inf.json"
+    path.write_text(
+        '{"kind": "washer", "name": "M8", "tolerance": Infinity}', encoding="utf-8"
+    )
+    with pytest.raises(SpecError) as caught:
+        load_specs(path)
+    assert str(caught.value) == (
+        f"{path}: entry 0 is invalid: tolerance must be finite, got inf"
+    )
+
+
+def test_load_specs_rejects_a_negative_tolerance(tmp_path):
+    # -0.1 fails an exact volume as surely as NaN passes a wrong one.
+    path = tmp_path / "negative.json"
+    path.write_text(
+        '{"kind": "washer", "name": "M8", "tolerance": -0.1}', encoding="utf-8"
+    )
+    with pytest.raises(SpecError) as caught:
+        load_specs(path)
+    assert str(caught.value) == (
+        f"{path}: entry 0 is invalid: tolerance must not be negative, got -0.1"
+    )
+
+
+def test_load_specs_rejects_a_tolerance_given_as_a_flag(tmp_path):
+    # float(True) is 1.0: a flag written where a ratio belongs would accept a
+    # volume that is off by 100%.
+    path = tmp_path / "flag.json"
+    path.write_text(
+        '{"kind": "washer", "name": "M8", "tolerance": true}', encoding="utf-8"
+    )
+    with pytest.raises(SpecError) as caught:
+        load_specs(path)
+    assert str(caught.value) == (
+        f"{path}: entry 0 is invalid: tolerance must be a number, not a flag, got True"
+    )
+
+
+def test_a_zero_tolerance_is_a_demand_for_an_exact_volume(tmp_path):
+    path = tmp_path / "exact.json"
+    path.write_text(
+        '{"kind": "washer", "name": "M8", "tolerance": 0}', encoding="utf-8"
+    )
+    assert load_specs(path)[0].tolerance == 0.0
+
+
+def test_a_tolerance_written_as_a_string_still_reads(tmp_path):
+    # The old loader ran float(), so "0.05" worked; keep it working.
+    path = tmp_path / "quoted.json"
+    path.write_text(
+        '{"kind": "washer", "name": "M8", "tolerance": "0.05"}', encoding="utf-8"
+    )
+    assert load_specs(path)[0].tolerance == pytest.approx(0.05)
+
+
+def test_a_nan_tolerance_cannot_be_constructed():
+    with pytest.raises(ValueError) as caught:
+        PartSpec("washer", "M8", {"size": "M8"}, tolerance=float("nan"))
+    assert str(caught.value) == "tolerance must be finite, got nan"
