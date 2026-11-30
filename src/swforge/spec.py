@@ -3,11 +3,34 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .kinds import PartKind
+
+
+def tolerance_of(value: Any) -> float:
+    """Read the relative tolerance a spec accepts, refusing values float() takes.
+
+    Both NaN and Infinity come out of json.loads from a bare literal and both
+    break the volume comparison silently: "error > nan" is False for every
+    error, so such a tolerance passes a build no matter how wrong its volume,
+    while a negative one fails a volume that matches exactly.  Neither is a
+    tolerance, so the file is refused here rather than in the comparison.
+    """
+    if isinstance(value, bool):
+        raise ValueError(f"tolerance must be a number, not a flag, got {value!r}")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"tolerance must be a number, got {value!r}") from None
+    if not math.isfinite(number):
+        raise ValueError(f"tolerance must be finite, got {value!r}")
+    if number < 0.0:
+        raise ValueError(f"tolerance must not be negative, got {value!r}")
+    return number
 
 
 @dataclass
@@ -25,6 +48,12 @@ class PartSpec:
     tolerance: float = 0.001
     """Relative volume tolerance accepted between model and analytic answer."""
 
+    def __post_init__(self) -> None:
+        # The comparison in BuildResult.ok only means something if this is a
+        # finite, non-negative ratio; a NaN here would quietly accept every
+        # volume, because no float is greater than NaN.
+        self.tolerance = tolerance_of(self.tolerance)
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -34,7 +63,7 @@ class PartSpec:
             kind=data["kind"],
             name=data["name"],
             params=dict(data.get("params", {})),
-            tolerance=float(data.get("tolerance", 0.001)),
+            tolerance=data.get("tolerance", 0.001),
         )
 
     def to_json(self, indent: int = 2) -> str:

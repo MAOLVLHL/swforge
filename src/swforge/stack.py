@@ -30,7 +30,7 @@ from . import parts
 from .geometry import Solid
 from .params import unusable_number
 from .session import PLANE_ALIASES, REFERENCE_PLANES
-from .spec import PartSpec, SpecError, read_json
+from .spec import PartSpec, SpecError, read_json, tolerance_of
 
 #: Mate kinds accepted by AssemblySpec.mates; 0 distance means coincident.
 MATE_KINDS = ("coincident", "distance")
@@ -129,6 +129,9 @@ class AssemblySpec:
     mates: list[Mate] = field(default_factory=list)
     tolerance: float = 0.001
     """Relative volume tolerance between the assembly and the sum of its parts."""
+
+    def __post_init__(self) -> None:
+        self.tolerance = tolerance_of(self.tolerance)
 
     # -- validation -------------------------------------------------------
     def validate(self) -> None:
@@ -273,7 +276,7 @@ class AssemblySpec:
                 for item in data.get("placements", [])
             ],
             mates=[Mate.from_dict(item) for item in data.get("mates", [])],
-            tolerance=float(data.get("tolerance", 0.001)),
+            tolerance=data.get("tolerance", 0.001),
         )
 
 

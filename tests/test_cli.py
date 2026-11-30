@@ -848,3 +848,27 @@ def test_verify_refuses_an_assembly_placed_at_no_position(tmp_path, capsys):
     assert err.startswith("error: assembly file ")
     assert "x_mm" in err
     assert "Traceback" not in err
+
+
+def test_a_nan_tolerance_is_refused_before_solidworks(tmp_path, capsys):
+    path = tmp_path / "nan.json"
+    path.write_text(
+        '{"kind": "washer", "name": "M8", "params": {"size": "M8"}, "tolerance": NaN}',
+        encoding="utf-8",
+    )
+    assert main(["build", str(path), "--dry-run"]) == 2
+    assert capsys.readouterr().err == (
+        f"error: {path}: entry 0 is invalid: tolerance must be finite, got nan\n"
+    )
+
+
+def test_a_negative_assembly_tolerance_is_refused_before_solidworks(tmp_path, capsys):
+    path = tmp_path / "tol.json"
+    path.write_text(
+        json.dumps({"name": "stack", "tolerance": -0.1, "parts": {}}),
+        encoding="utf-8",
+    )
+    assert main(["verify", str(path), "--assembly"]) == 2
+    assert capsys.readouterr().err == (
+        f"error: assembly file {path} is invalid: tolerance must not be negative, got -0.1\n"
+    )

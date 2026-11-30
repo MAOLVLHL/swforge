@@ -345,3 +345,32 @@ def test_validate_rejects_a_mate_at_an_infinite_distance():
     )
     with pytest.raises(ValueError, match="distance_mm"):
         spec.validate()
+
+
+# -- the same ratio, one level up ------------------------------------------
+
+
+def test_load_assembly_rejects_a_nan_tolerance(tmp_path):
+    path = tmp_path / "nan.json"
+    path.write_text(
+        json.dumps({"name": "stack", "tolerance": float("nan"), "parts": {}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(SpecError) as caught:
+        load_assembly(path)
+    assert str(caught.value) == (
+        f"assembly file {path} is invalid: tolerance must be finite, got nan"
+    )
+
+
+def test_load_assembly_rejects_a_negative_tolerance(tmp_path):
+    path = tmp_path / "negative.json"
+    path.write_text(
+        json.dumps({"name": "stack", "tolerance": -0.01, "parts": {}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(SpecError) as caught:
+        load_assembly(path)
+    assert str(caught.value) == (
+        f"assembly file {path} is invalid: tolerance must not be negative, got -0.01"
+    )
