@@ -801,3 +801,50 @@ def test_a_dry_run_still_answers_without_looking_at_the_output_path(tmp_path, ca
     notes.write_text("scratch", encoding="utf-8")
 
     assert main(["build", str(spec), "-o", str(notes), "--dry-run"]) == 0
+
+
+def test_verify_refuses_a_nan_dimension(tmp_path, capsys):
+    # verify printed "V= nan mm3" and exited 0: float("nan") <= 0 is False, so
+    # every size check in the builder waved it through.
+    path = tmp_path / "nan.json"
+    path.write_text(
+        '{"kind": "hex_bolt", "name": "b", "params": {"size": "M8", "length": NaN}}',
+        encoding="utf-8",
+    )
+    assert main(["verify", str(path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.err.startswith("error: spec 'b': hex_bolt cannot use length=")
+    assert "finite" in captured.err
+    assert "V=" not in captured.out
+    assert "Traceback" not in captured.err
+
+
+def test_verify_refuses_an_infinite_hole_count_instead_of_crashing(tmp_path, capsys):
+    # 1e999 is valid JSON and json.loads reads it as inf; int(inf) raised
+    # OverflowError, which main() did not catch, so a one-line spec killed the
+    # CLI with a traceback and exit 1.
+    path = tmp_path / "rows.json"
+    path.write_text(
+        '{"kind": "multi_hole_plate", "name": "p", "params": {"length": 60, '
+        '"width": 40, "thickness": 5, "hole_d": 6, "rows": 1e999}}',
+        encoding="utf-8",
+    )
+    assert main(["verify", str(path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.err.startswith("error: spec 'p': ")
+    assert "rows" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_verify_refuses_an_assembly_placed_at_no_position(tmp_path, capsys):
+    # The assembly counterpart of the NaN part: verify printed an envelope of
+    # "nanx45.30x80.00 mm" and exited 0.
+    target = tmp_path / "nan_stack.json"
+    payload = bolt_stack().to_dict()
+    payload["placements"][0]["x_mm"] = "NaN"
+    target.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    assert main(["verify", "--assembly", str(target)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: assembly file ")
+    assert "x_mm" in err
+    assert "Traceback" not in err
